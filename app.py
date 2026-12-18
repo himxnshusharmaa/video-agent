@@ -1,39 +1,40 @@
-        st.markdown("#### ✅ Action items")
-        st.write(result["action_items"])
-    with col2:
-        st.markdown("#### 🔑 Key decisions")
-        st.write(result["key_decisions"])
-    with col3:
-        st.markdown("#### ❓ Open questions")
-        st.write(result["open_questions"])
+import os
+import sys
+import tempfile
 
-    st.divider()
-    st.subheader("💬 Chat with your content")
-    st.caption("Ask questions about the transcript, summary, or discussion.")
+# Use pysqlite3 on Streamlit Cloud when available (required by some Chroma setups).
+try:
+    import pysqlite3
+    sys.modules["sqlite3"] = pysqlite3
+except ImportError:
+    pass
 
-    for message in st.session_state.chat_history:
-        with st.chat_message(message["role"]):
-            st.markdown(message["content"])
+import streamlit as st
+from dotenv import load_dotenv
 
-    prompt = st.chat_input("Ask a question about your video or audio...")
-    if prompt:
-        st.session_state.chat_history.append({"role": "user", "content": prompt})
-        with st.chat_message("user"):
-            st.markdown(prompt)
+from utils.audio_processor import process_input
+from core.transcriber import transcribe_all
+from core.summarizer import summarize, generate_title
+from core.extractor import (
+    extract_action_items,
+    extract_key_decisions,
+    extract_questions,
+)
+from core.rag_engine import build_rag_chain, ask_question
 
-        with st.chat_message("assistant"):
-            with st.spinner("Thinking..."):
-                try:
-                    answer = ask_question(result["rag_chain"], prompt)
-                except Exception as error:
-                    answer = f"I couldn't answer that question: {error}"
-            st.markdown(answer)
+load_dotenv()
 
-        st.session_state.chat_history.append({"role": "assistant", "content": answer})
-        st.rerun()
+st.set_page_config(
+    page_title="AI Video Assistant",
+    page_icon="🎬",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 
-    if st.session_state.chat_history and st.button("🗑️ Clear chat"):
-        st.session_state.chat_history = []
-        st.rerun()
-else:
-    st.info("👈 Choose a YouTube URL or upload an audio/video file from the sidebar, select the language, and click **Analyse** to get started.")
+# Session state
+if "result" not in st.session_state:
+    st.session_state.result = None
+if "chat_history" not in st.session_state:
+    st.session_state.chat_history = []
+
+# Header
