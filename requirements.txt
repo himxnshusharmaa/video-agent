@@ -1,5 +1,6 @@
+
 streamlit
-yt-dlp
+yt-dlp[default]
 openai-whisper
 torch
 langchain
@@ -14,10 +15,8 @@ transformers
 huggingface-hub
 fpdf2
 python-dotenv
---extra-index-url https://download.pytorch.org/whl/cpu
 pydub
+sarvamai
 audioop-lts; python_version >= "3.13"
 
-streamlit
-pydub
-yt-dlp[default]
+--extra-index-url https://download.pytorch.org/whl/cpu
