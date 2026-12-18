@@ -17,3 +17,7 @@ python-dotenv
 --extra-index-url https://download.pytorch.org/whl/cpu
 pydub
 audioop-lts; python_version >= "3.13"
+
+streamlit
+pydub
+yt-dlp[default]
