@@ -1,22 +1,7 @@
-
 streamlit
-yt-dlp[default]
-openai-whisper
-torch
-langchain
-langchain-core
-langchain-community
-langchain-groq
-langchain-text-splitters
-langchain-chroma
-chromadb
-sentence-transformers
-transformers
-huggingface-hub
-fpdf2
+requests
 python-dotenv
 pydub
-sarvamai
-audioop-lts; python_version >= "3.13"
-
---extra-index-url https://download.pytorch.org/whl/cpu
+openai-whisper
+torch
+yt-dlp[default]
