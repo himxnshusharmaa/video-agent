@@ -1,0 +1,17 @@
+streamlit
+yt-dlp
+openai-whisper
+torch
+langchain
+langchain-core
+langchain-community
+langchain-groq
+langchain-text-splitters
+langchain-chroma
+chromadb
+sentence-transformers
+transformers
+huggingface-hub
+fpdf2
+python-dotenv
+--extra-index-url https://download.pytorch.org/whl/cpu
