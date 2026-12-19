@@ -6,3 +6,4 @@ openai-whisper
 torch
 yt-dlp[default]
 audioop-lts
+langchain-groq
