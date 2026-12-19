@@ -2,16 +2,29 @@
 import os
 import glob
 import shutil
-import yt_dlp
+from pathlib import Path
 
+import yt_dlp
 from pydub import AudioSegment
 
-DOWNLOAD_DIR = "downloads"
-os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
-# FFmpeg configuration
+# ==========================================
+# DIRECTORY CONFIGURATION
+# ==========================================
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+DOWNLOAD_DIR = BASE_DIR / "downloads"
+DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+
+# ==========================================
+# FFMPEG CONFIGURATION
+# ==========================================
+
 FFMPEG_PATH = shutil.which("ffmpeg")
 FFPROBE_PATH = shutil.which("ffprobe")
+DENO_PATH = shutil.which("deno")
 
 if FFMPEG_PATH:
     AudioSegment.converter = FFMPEG_PATH
@@ -19,6 +32,10 @@ if FFMPEG_PATH:
 if FFPROBE_PATH:
     AudioSegment.ffprobe = FFPROBE_PATH
 
+
+# ==========================================
+# YOUTUBE AUDIO DOWNLOAD
+# ==========================================
 
 def download_youtube_audio(url: str) -> str:
     """Download YouTube audio and convert it to WAV."""
@@ -34,14 +51,13 @@ def download_youtube_audio(url: str) -> str:
             "FFprobe not found. Check your FFmpeg installation."
         )
 
-    output_path = os.path.join(
-        DOWNLOAD_DIR,
-        "%(id)s.%(ext)s"
+    output_template = str(
+        DOWNLOAD_DIR / "%(id)s.%(ext)s"
     )
 
     ydl_opts = {
         "format": "bestaudio/best",
-        "outtmpl": output_path,
+        "outtmpl": output_template,
         "ffmpeg_location": FFMPEG_PATH,
 
         "postprocessors": [
@@ -60,70 +76,131 @@ def download_youtube_audio(url: str) -> str:
         "no_warnings": False,
     }
 
+    # Use Deno when available for yt-dlp JavaScript support.
+    if DENO_PATH:
+        ydl_opts["js_runtimes"] = {
+            "deno": {
+                "path": DENO_PATH,
+            }
+        }
+
     try:
+
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=True)
+            info = ydl.extract_info(
+                url,
+                download=True,
+            )
+
+        if not info:
+            raise RuntimeError(
+                "Could not retrieve YouTube video information."
+            )
 
         video_id = info.get("id")
 
         if not video_id:
-            raise RuntimeError("Could not identify the downloaded video.")
+            raise RuntimeError(
+                "Could not identify the downloaded video."
+            )
 
-        # Locate the final WAV file
         wav_files = glob.glob(
-            os.path.join(DOWNLOAD_DIR, f"{video_id}*.wav")
+            str(DOWNLOAD_DIR / f"{video_id}*.wav")
         )
 
         if not wav_files:
             raise FileNotFoundError(
-                "YouTube audio download completed, but the WAV file "
+                "Download completed, but the WAV file "
                 "could not be found."
             )
 
-        return max(wav_files, key=os.path.getmtime)
+        return max(
+            wav_files,
+            key=os.path.getmtime,
+        )
 
-    except yt_dlp.utils.DownloadError as e:
-        error_message = str(e)
+    except yt_dlp.utils.DownloadError as error:
+
+        error_message = str(error)
 
         if "403" in error_message:
             raise RuntimeError(
                 "YouTube returned HTTP 403 Forbidden. "
                 "The hosting server may be blocked or restricted "
-                "by YouTube. Updating yt-dlp may help, but this "
-                "cannot be guaranteed."
-            ) from e
+                "by YouTube. Updating yt-dlp may help, but "
+                "this cannot be guaranteed. Try uploading "
+                "the audio or video file instead."
+            ) from error
 
         raise RuntimeError(
             f"YouTube download failed: {error_message}"
-        ) from e
+        ) from error
 
+    except Exception as error:
+
+        if isinstance(error, (RuntimeError, FileNotFoundError)):
+            raise
+
+        raise RuntimeError(
+            f"Audio download error: {error}"
+        ) from error
+
+
+# ==========================================
+# AUDIO CONVERSION
+# ==========================================
 
 def convert_to_wav(input_path: str) -> str:
     """Convert audio/video into mono 16 kHz WAV."""
+
+    if not FFMPEG_PATH:
+        raise RuntimeError(
+            "FFmpeg is not installed or not available in PATH."
+        )
+
+    if not FFPROBE_PATH:
+        raise RuntimeError(
+            "FFprobe is not installed or not available in PATH."
+        )
 
     if not os.path.isfile(input_path):
         raise FileNotFoundError(
             f"Input file not found: {input_path}"
         )
 
-    audio = AudioSegment.from_file(input_path)
+    try:
 
-    # Normalize audio
-    audio = audio.set_channels(1)
-    audio = audio.set_frame_rate(16000)
+        audio = AudioSegment.from_file(input_path)
 
-    output_path = (
-        os.path.splitext(input_path)[0] + "_converted.wav"
-    )
+        audio = audio.set_channels(1)
+        audio = audio.set_frame_rate(16000)
 
-    audio.export(output_path, format="wav")
+        output_path = (
+            os.path.splitext(input_path)[0]
+            + "_converted.wav"
+        )
 
-    return output_path
+        audio.export(
+            output_path,
+            format="wav",
+        )
 
+        return output_path
+
+    except Exception as error:
+
+        raise RuntimeError(
+            f"Audio conversion failed: {error}"
+        ) from error
+
+
+# ==========================================
+# AUDIO CHUNKING
+# ==========================================
 
 def chunk_audio(
     wav_path: str,
-    chunk_minutes: int = 10
+    chunk_minutes: int = 10,
 ) -> list:
     """Split WAV audio into smaller chunks."""
 
@@ -133,44 +210,83 @@ def chunk_audio(
         )
 
     if not os.path.isfile(wav_path):
-        raise FileNotFoundError(wav_path)
-
-    audio = AudioSegment.from_wav(wav_path)
-
-    chunk_ms = chunk_minutes * 60 * 1000
-    chunks = []
-
-    for i, start in enumerate(range(0, len(audio), chunk_ms)):
-
-        chunk = audio[start:start + chunk_ms]
-
-        chunk_path = (
-            f"{os.path.splitext(wav_path)[0]}_chunk_{i}.wav"
+        raise FileNotFoundError(
+            f"WAV file not found: {wav_path}"
         )
 
-        chunk.export(chunk_path, format="wav")
-        chunks.append(chunk_path)
+    try:
 
-    if not chunks:
-        raise RuntimeError("No audio chunks were created.")
+        audio = AudioSegment.from_wav(wav_path)
 
-    return chunks
+        chunk_ms = chunk_minutes * 60 * 1000
 
+        chunks = []
+
+        for i, start in enumerate(
+            range(0, len(audio), chunk_ms)
+        ):
+
+            chunk = audio[start:start + chunk_ms]
+
+            chunk_path = (
+                f"{os.path.splitext(wav_path)[0]}"
+                f"_chunk_{i}.wav"
+            )
+
+            chunk.export(
+                chunk_path,
+                format="wav",
+            )
+
+            chunks.append(chunk_path)
+
+        if not chunks:
+            raise RuntimeError(
+                "No audio chunks were created."
+            )
+
+        return chunks
+
+    except Exception as error:
+
+        if isinstance(error, RuntimeError):
+            raise
+
+        raise RuntimeError(
+            f"Audio chunking failed: {error}"
+        ) from error
+
+
+# ==========================================
+# MAIN INPUT PROCESSOR
+# ==========================================
 
 def process_input(source: str) -> list:
-    """Process a YouTube URL or local audio/video file."""
+    """
+    Process a YouTube URL or local audio/video file.
 
-    source = source.strip()
+    Returns:
+        List of WAV chunk file paths.
+    """
+
+    source = str(source).strip()
 
     if not source:
-        raise ValueError("Please provide a YouTube URL or file path.")
+        raise ValueError(
+            "Please provide a YouTube URL or file path."
+        )
+
+    # STEP 1: Identify input source.
 
     if source.startswith(("http://", "https://")):
-        print("Detected YouTube URL. Downloading audio...")
+
+        print("Detected YouTube URL.")
+
         input_path = download_youtube_audio(source)
 
     else:
-        print("Detected local file.")
+
+        print("Detected local audio/video file.")
 
         input_path = source
 
@@ -179,14 +295,24 @@ def process_input(source: str) -> list:
                 f"Local file not found: {input_path}"
             )
 
+    # STEP 2: Convert audio.
+
     print("Converting audio to mono 16 kHz WAV...")
 
     wav_path = convert_to_wav(input_path)
 
-    print("Chunking audio...")
+    # STEP 3: Create chunks.
 
-    chunks = chunk_audio(wav_path)
+    print("Creating audio chunks...")
 
-    print(f"Audio ready — {len(chunks)} chunk(s) created.")
+    chunks = chunk_audio(
+        wav_path,
+        chunk_minutes=10,
+    )
+
+    print(
+        f"Audio processing complete. "
+        f"{len(chunks)} chunk(s) created."
+    )
 
     return chunks
