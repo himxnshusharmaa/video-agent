@@ -1,6 +1,5 @@
 
 import os
-import shutil
 import tempfile
 import requests
 import whisper
@@ -18,17 +17,24 @@ load_dotenv()
 
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small")
 
-SARVAM_API_KEY = (
-    st.secrets.get("SARVAM_API_KEY")
-    if hasattr(st, "secrets")
-    else None
-) or os.getenv("SARVAM_API_KEY")
+SARVAM_API_KEY = os.getenv("SARVAM_API_KEY")
+SARVAM_MODEL = os.getenv("SARVAM_STT_MODEL", "saaras:v2.5")
 
-SARVAM_MODEL = (
-    st.secrets.get("SARVAM_STT_MODEL")
-    if hasattr(st, "secrets")
-    else None
-) or os.getenv("SARVAM_STT_MODEL", "saaras:v2.5")
+# Read Streamlit Cloud secrets safely.
+try:
+    SARVAM_API_KEY = st.secrets.get(
+        "SARVAM_API_KEY",
+        SARVAM_API_KEY,
+    )
+
+    SARVAM_MODEL = st.secrets.get(
+        "SARVAM_STT_MODEL",
+        SARVAM_MODEL,
+    )
+
+except Exception:
+    pass
+
 
 SARVAM_API_URL = (
     "https://api.sarvam.ai/speech-to-text-translate"
@@ -36,7 +42,7 @@ SARVAM_API_URL = (
 
 SARVAM_PIECE_SECONDS = 25
 
-# Whisper model cache
+# Whisper model cache.
 _model = None
 
 
@@ -45,6 +51,7 @@ _model = None
 # ==========================================
 
 def load_model():
+    """Load Whisper model once and reuse it."""
 
     global _model
 
@@ -52,7 +59,13 @@ def load_model():
 
         print(f"Loading Whisper model: {WHISPER_MODEL}")
 
-        _model = whisper.load_model(WHISPER_MODEL)
+        try:
+            _model = whisper.load_model(WHISPER_MODEL)
+
+        except Exception as error:
+            raise RuntimeError(
+                f"Could not load Whisper model: {error}"
+            ) from error
 
         print("Whisper model loaded successfully.")
 
@@ -64,20 +77,30 @@ def load_model():
 # ==========================================
 
 def transcribe_chunk_whisper(chunk_path: str) -> str:
+    """Transcribe one audio chunk using Whisper."""
 
-    if not os.path.exists(chunk_path):
+    if not os.path.isfile(chunk_path):
         raise FileNotFoundError(
             f"Audio file not found: {chunk_path}"
         )
 
     model = load_model()
 
-    result = model.transcribe(
-        chunk_path,
-        task="transcribe"
-    )
+    try:
 
-    return result.get("text", "").strip()
+        result = model.transcribe(
+            chunk_path,
+            task="transcribe",
+            fp16=False,
+        )
+
+        return result.get("text", "").strip()
+
+    except Exception as error:
+
+        raise RuntimeError(
+            f"Whisper transcription failed: {error}"
+        ) from error
 
 
 # ==========================================
@@ -85,12 +108,16 @@ def transcribe_chunk_whisper(chunk_path: str) -> str:
 # ==========================================
 
 def _send_to_sarvam(piece_path: str) -> str:
+    """Send an audio piece to Sarvam API."""
 
     if not SARVAM_API_KEY:
         raise RuntimeError(
             "SARVAM_API_KEY is missing. "
-            "Check Streamlit Secrets or your .env file."
+            "Add it to Streamlit Secrets."
         )
+
+    if not os.path.isfile(piece_path):
+        raise FileNotFoundError(piece_path)
 
     headers = {
         "api-subscription-key": SARVAM_API_KEY
@@ -98,62 +125,65 @@ def _send_to_sarvam(piece_path: str) -> str:
 
     data = {
         "model": SARVAM_MODEL,
-        "with_diarization": "false"
+        "with_diarization": "false",
     }
 
-    with open(piece_path, "rb") as audio_file:
+    try:
 
-        files = {
-            "file": (
-                os.path.basename(piece_path),
-                audio_file,
-                "audio/wav"
-            )
-        }
+        with open(piece_path, "rb") as audio_file:
 
-        try:
+            files = {
+                "file": (
+                    os.path.basename(piece_path),
+                    audio_file,
+                    "audio/wav",
+                )
+            }
 
             response = requests.post(
                 SARVAM_API_URL,
                 headers=headers,
                 files=files,
                 data=data,
-                timeout=120
+                timeout=120,
             )
 
-        except requests.exceptions.Timeout:
+        if not response.ok:
+
             raise RuntimeError(
-                "Sarvam API request timed out."
+                f"Sarvam API Error "
+                f"({response.status_code}): "
+                f"{response.text[:1000]}"
             )
 
-        except requests.exceptions.RequestException as e:
+        try:
+            result = response.json()
+
+        except ValueError as error:
             raise RuntimeError(
-                f"Sarvam connection failed: {e}"
+                "Sarvam returned invalid JSON."
+            ) from error
+
+        transcript = result.get("transcript")
+
+        if not isinstance(transcript, str):
+            raise RuntimeError(
+                f"Transcript missing in Sarvam response: {result}"
             )
 
-    if not response.ok:
+        return transcript.strip()
+
+    except requests.exceptions.Timeout as error:
 
         raise RuntimeError(
-            f"Sarvam API Error: {response.status_code}\n"
-            f"{response.text}"
-        )
+            "Sarvam API request timed out."
+        ) from error
 
-    try:
-        result = response.json()
+    except requests.exceptions.RequestException as error:
 
-    except ValueError:
         raise RuntimeError(
-            "Sarvam returned an invalid JSON response."
-        )
-
-    transcript = result.get("transcript")
-
-    if transcript is None:
-        raise RuntimeError(
-            f"Transcript missing in Sarvam response: {result}"
-        )
-
-    return transcript.strip()
+            f"Sarvam connection failed: {error}"
+        ) from error
 
 
 # ==========================================
@@ -161,8 +191,9 @@ def _send_to_sarvam(piece_path: str) -> str:
 # ==========================================
 
 def transcribe_chunk_sarvam(chunk_path: str) -> str:
+    """Transcribe audio using Sarvam AI."""
 
-    if not os.path.exists(chunk_path):
+    if not os.path.isfile(chunk_path):
         raise FileNotFoundError(
             f"Audio file not found: {chunk_path}"
         )
@@ -172,9 +203,15 @@ def transcribe_chunk_sarvam(chunk_path: str) -> str:
             "SARVAM_API_KEY is not configured."
         )
 
-    print("Loading audio for Sarvam transcription...")
+    try:
 
-    audio = AudioSegment.from_file(chunk_path)
+        audio = AudioSegment.from_file(chunk_path)
+
+    except Exception as error:
+
+        raise RuntimeError(
+            f"Could not read audio file: {error}"
+        ) from error
 
     piece_ms = SARVAM_PIECE_SECONDS * 1000
 
@@ -194,12 +231,12 @@ def transcribe_chunk_sarvam(chunk_path: str) -> str:
 
             piece_path = os.path.join(
                 temp_dir,
-                f"sarvam_piece_{i}.wav"
+                f"sarvam_piece_{i}.wav",
             )
 
             piece.export(
                 piece_path,
-                format="wav"
+                format="wav",
             )
 
             print(
@@ -221,13 +258,13 @@ def transcribe_chunk_sarvam(chunk_path: str) -> str:
 
 def transcribe_chunk(
     chunk_path: str,
-    language: str = "english"
+    language: str = "english",
 ) -> str:
+    """Choose transcription engine based on language."""
 
     language = language.lower().strip()
 
     if language == "hinglish":
-
         return transcribe_chunk_sarvam(chunk_path)
 
     return transcribe_chunk_whisper(chunk_path)
@@ -239,17 +276,25 @@ def transcribe_chunk(
 
 def transcribe_all(
     chunks: list,
-    language: str = "english"
+    language: str = "english",
 ) -> str:
+    """Transcribe all audio chunks and combine results."""
 
     if not chunks:
         raise ValueError(
             "No audio chunks were provided."
         )
 
+    language = language.lower().strip()
+
+    if language not in ("english", "hinglish"):
+        raise ValueError(
+            "Unsupported language. Choose english or hinglish."
+        )
+
     engine = (
         "Sarvam AI"
-        if language.lower() == "hinglish"
+        if language == "hinglish"
         else "Whisper"
     )
 
@@ -267,19 +312,26 @@ def transcribe_all(
 
             text = transcribe_chunk(
                 chunk,
-                language=language
+                language=language,
             )
 
             if text:
                 full_transcript.append(text)
 
-        except Exception as e:
+        except Exception as error:
 
             raise RuntimeError(
                 f"Transcription failed on chunk "
-                f"{i + 1}/{len(chunks)}: {e}"
-            ) from e
+                f"{i + 1}/{len(chunks)}: {error}"
+            ) from error
+
+    transcript = " ".join(full_transcript).strip()
+
+    if not transcript:
+        raise RuntimeError(
+            "Transcription completed, but no speech was detected."
+        )
 
     print("Transcription completed successfully.")
 
-    return " ".join(full_transcript).strip()
+    return transcript
