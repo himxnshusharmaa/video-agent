@@ -17,8 +17,18 @@ load_dotenv()
 
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small")
 
+SARVAM_API_URL = (
+    "https://api.sarvam.ai/speech-to-text-translate"
+)
+
+SARVAM_PIECE_SECONDS = 25
+
+SARVAM_MODEL = os.getenv(
+    "SARVAM_STT_MODEL",
+    "saaras:v2.5",
+)
+
 SARVAM_API_KEY = os.getenv("SARVAM_API_KEY")
-SARVAM_MODEL = os.getenv("SARVAM_STT_MODEL", "saaras:v2.5")
 
 # Read Streamlit Cloud secrets safely.
 try:
@@ -36,13 +46,7 @@ except Exception:
     pass
 
 
-SARVAM_API_URL = (
-    "https://api.sarvam.ai/speech-to-text-translate"
-)
-
-SARVAM_PIECE_SECONDS = 25
-
-# Whisper model cache.
+# Whisper model cache
 _model = None
 
 
@@ -151,8 +155,7 @@ def _send_to_sarvam(piece_path: str) -> str:
         if not response.ok:
 
             raise RuntimeError(
-                f"Sarvam API Error "
-                f"({response.status_code}): "
+                f"Sarvam API Error ({response.status_code}): "
                 f"{response.text[:1000]}"
             )
 
@@ -204,11 +207,9 @@ def transcribe_chunk_sarvam(chunk_path: str) -> str:
         )
 
     try:
-
         audio = AudioSegment.from_file(chunk_path)
 
     except Exception as error:
-
         raise RuntimeError(
             f"Could not read audio file: {error}"
         ) from error
