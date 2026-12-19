@@ -5,3 +5,4 @@ pydub
 openai-whisper
 torch
 yt-dlp[default]
+audioop-lts
